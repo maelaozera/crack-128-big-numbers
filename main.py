@@ -16,6 +16,20 @@ Pipeline per number:
 
 The chunk products and the p-1 exponent are embedded as hex literals
 so no sieve or product tree is built at run time.
+
+Why this shape: with at most 128 inputs, fixed startup cost matters as
+much as per-number work, so everything expensive is precomputed offline
+and parsing the hex literals is the only setup.  The gcd-against-a-
+primorial trick replaces hundreds of Python-level trial divisions with
+a single C-level gcd, and the mid-sized chunks only run for numbers
+already known composite, so primes never pay for them.  Correctness
+rests on the Miller-Rabin base sets being deterministic in their stated
+ranges (the 7-base set covers all of 2^64, hence every legal input);
+rho and p-1 only ever return factors verified by gcd, so they affect
+speed, never correctness.  The rho budget before the p-1 attempt is
+tuned so smooth p-1 factors are caught by one C pow() instead of a long
+Python-level rho walk, while rho still resumes from its exact paused
+state when p-1 fails, wasting no evaluations.
 """
 
 import os
@@ -237,6 +251,7 @@ def brent_rounds(n, y, r, q, c, budget):
     means no limit.  Batch gcd every 128 steps.
     """
     evals = 0
+    _gcd = gcd  # local binding: called once per batch in the hot loop
     while True:
         x = y
         for _ in range(r):
@@ -251,7 +266,7 @@ def brent_rounds(n, y, r, q, c, budget):
                 y = (y * y + c) % n
                 q = q * (x - y) % n
             evals += lim
-            g = gcd(q, n)
+            g = _gcd(q, n)
             if g != 1:
                 break
             k += lim
@@ -265,7 +280,7 @@ def brent_rounds(n, y, r, q, c, budget):
             g = 1
             while g == 1:
                 ys = (ys * ys + c) % n
-                g = gcd(x - ys, n)
+                g = _gcd(x - ys, n)
         return g, y, r, q
 
 
